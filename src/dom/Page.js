@@ -1,0 +1,337 @@
+// A Playwright-style page over an iframe (or any document in this browser). The page draws
+// nothing: it tells onAction what it is about to do and waits `delay` ms, so a UI can show it.
+
+import { literal, keySyntax, user } from "./input.js";
+import { Locator } from "./Locator.js";
+import { sleep, throwIfAborted, TimeoutError } from "./wait.js";
+
+/**
+ * @typedef {object} Action
+ * @property {Element} element
+ * @property {string} kind      click, fill, press, check, uncheck, hover, select, expect ...
+ * @property {string} label     e.g. "press Enter", "toHaveText"
+ * @property {string} locator   e.g. "getByRole('button', { name: 'Save' })"
+ * @property {boolean} [passed] for kind "expect": the assertion passed
+ *
+ * @typedef {object} PageOptions
+ * @property {HTMLIFrameElement} [frame]   the app runs in this iframe (same origin)
+ * @property {Document} [document]         or: drive this document directly (no goto)
+ * @property {string} [html]               goto() loads this HTML into the frame (srcdoc) instead of a URL
+ * @property {string} [baseURL]            goto(url) resolves url against it; with html, only shown in url()
+ * @property {number} [timeout]            ms actions and waits wait, default 5000
+ * @property {number} [expectTimeout]      ms assertions wait, default timeout
+ * @property {number | (() => number)} [delay]  ms to pause after showing each action, default 0
+ * @property {(action: Action) => void | Promise<void>} [onAction]  before each action and passed assertion
+ * @property {(url: string) => void} [onNavigate]
+ * @property {AbortSignal} [signal]        cancels waits and pauses
+ * @property {string} [testIdAttribute]    for getByTestId, default "data-testid"
+ */
+
+/** @param {PageOptions} options */
+export function createPage(options) {
+	return new Page(options);
+}
+
+const compiled = new WeakMap();
+
+export class Page {
+	#frame;
+	#document;
+	#html;
+	#baseURL;
+	#url = "about:blank";
+	#loads = 0;
+	#delay;
+	#onAction;
+	#onNavigate;
+	#listeners = new Map();
+	#root;
+
+	/** @param {PageOptions} options */
+	constructor({
+		frame, document, html, baseURL, timeout = 5000, expectTimeout = timeout, delay = 0,
+		onAction, onNavigate, signal, testIdAttribute = "data-testid"
+	} = {}) {
+		if (!frame && !document) {
+			throw new TypeError("createPage needs a frame or a document");
+		}
+		this.#frame = frame;
+		this.#document = document;
+		this.#html = html;
+		this.#baseURL = baseURL ?? (html != null ? "https://app.example/" : undefined);
+		this.#delay = delay;
+		this.#onAction = onAction;
+		this.#onNavigate = onNavigate;
+		this.timeout = timeout;
+		this.expectTimeout = expectTimeout;
+		this.signal = signal;
+		this.testIdAttribute = testIdAttribute;
+		this.#root = new Locator(this, "");
+		if (frame?.contentWindow && frame.contentDocument?.readyState === "complete") {
+			this.#watch(frame.contentWindow);
+		}
+	}
+
+	/** The app's document now; null when the frame is cross-origin. */
+	get document() {
+		if (!this.#frame) {
+			return this.#document;
+		}
+		try {
+			return this.#frame.contentDocument;
+		} catch {
+			return null;
+		}
+	}
+
+	get window() {
+		return this.document?.defaultView ?? null;
+	}
+
+	get frame() {
+		return this.#frame;
+	}
+
+	// Locators, as on Playwright's page
+
+	getByRole(role, options) {
+		return this.#root.getByRole(role, options);
+	}
+
+	getByText(text, options) {
+		return this.#root.getByText(text, options);
+	}
+
+	getByLabel(text, options) {
+		return this.#root.getByLabel(text, options);
+	}
+
+	getByPlaceholder(text, options) {
+		return this.#root.getByPlaceholder(text, options);
+	}
+
+	getByTestId(testId) {
+		return this.#root.getByTestId(testId);
+	}
+
+	getByTitle(text, options) {
+		return this.#root.getByTitle(text, options);
+	}
+
+	getByAltText(text, options) {
+		return this.#root.getByAltText(text, options);
+	}
+
+	locator(selectorOrLocator, options) {
+		return this.#root.locator(selectorOrLocator, options);
+	}
+
+	// Navigation
+
+	/** Loads a URL (or the page's html) into the frame and waits for its load event. */
+	async goto(url = "/", { timeout = this.timeout } = {}) {
+		const frame = this.#frame;
+		if (!frame) {
+			throw new Error("page.goto: this page drives a document, not a frame: createPage({ frame })");
+		}
+		const target = new URL(url, this.#baseURL ?? frame.ownerDocument.baseURI).href;
+		if (this.#html == null && this.#sameDocument(target)) {
+			this.window.location.href = target; // only the hash changes: no load event
+		} else {
+			const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+			if (this.#html != null) {
+				frame.srcdoc = `${this.#html}\n<!-- load ${++this.#loads} -->`; // a changed srcdoc always reloads
+			} else {
+				frame.src = target;
+			}
+			await within(loaded, timeout, this.signal, () => `page.goto: Timeout ${timeout}ms exceeded.\nCall log:\n  - navigating to "${target}", waiting until "load"`);
+			if (!this.document) {
+				throw new Error(`page.goto: cannot reach the document of "${target}". The app must have the same origin as this page.`);
+			}
+			this.#watch(this.window);
+		}
+		this.#url = target;
+		this.#onNavigate?.(target);
+		this.#emit("load", this);
+		const pause = Math.min(this.delay(), 250);
+		if (pause) {
+			await sleep(pause, this.signal);
+		}
+		throwIfAborted(this.signal);
+	}
+
+	async reload(options) {
+		await this.goto(this.#url, options);
+	}
+
+	url() {
+		return this.#url;
+	}
+
+	async title() {
+		return this.document?.title ?? "";
+	}
+
+	async content() {
+		return this.document?.documentElement.outerHTML ?? "";
+	}
+
+	#sameDocument(target) {
+		try {
+			const current = new URL(this.window.location.href);
+			const next = new URL(target);
+			return next.hash && current.href.split("#")[0] === next.href.split("#")[0];
+		} catch {
+			return false;
+		}
+	}
+
+	// The page itself
+
+	/**
+	 * Runs `fn(arg)` in the app's window, like Playwright: recreated from its source there, so
+	 * `document` and `window` are the app's. Closures are not available.
+	 */
+	async evaluate(fn, arg) {
+		return this.inFrame(fn)(arg);
+	}
+
+	keyboard = {
+		press: (key) => this.#keys(keySyntax(key)),
+		type: (text, { delay } = {}) => this.#keys(literal(text), delay ?? this.typingDelay()),
+		insertText: (text) => this.#keys(literal(text)),
+		down: (key) => this.#keys(`{${key}>}`),
+		up: (key) => this.#keys(`{/${key}}`)
+	};
+
+	async #keys(syntax, delay) {
+		const document = this.document;
+		await user(document.activeElement ?? document.body, delay).keyboard(syntax);
+	}
+
+	/** Resizes the frame: how phone and tablet layouts are tested. */
+	async setViewportSize({ width, height }) {
+		if (!this.#frame) {
+			throw new Error("page.setViewportSize: this page drives a document, not a frame");
+		}
+		Object.assign(this.#frame.style, { width: `${width}px`, height: `${height}px`, maxWidth: "none" });
+		await sleep(0, this.signal);
+	}
+
+	viewportSize() {
+		const window = this.window;
+		return window ? { width: window.innerWidth, height: window.innerHeight } : null;
+	}
+
+	async waitForTimeout(ms) {
+		await sleep(ms, this.signal);
+	}
+
+	/**
+	 * Waits until `fn(arg)`, run in the app's window, returns something truthy; returns it.
+	 * @param {{ timeout?: number, polling?: number }} [options]  polling: ms between calls
+	 */
+	async waitForFunction(fn, arg, { timeout = this.timeout, polling = 100 } = {}) {
+		const deadline = performance.now() + timeout;
+		for (;;) {
+			throwIfAborted(this.signal);
+			const value = await this.inFrame(fn)(arg);
+			if (value) {
+				return value;
+			}
+			if (performance.now() >= deadline) {
+				throw new TimeoutError(`page.waitForFunction: Timeout ${timeout}ms exceeded.`);
+			}
+			await sleep(polling, this.signal);
+		}
+	}
+
+	/** Stops in the browser's debugger, when its developer tools are open. */
+	async pause() {
+		// eslint-disable-next-line no-debugger
+		debugger;
+	}
+
+	/**
+	 * "load" after each goto; "pageerror" with an Error for uncaught errors in the app.
+	 * @returns {() => void} removes the listener
+	 */
+	on(event, listener) {
+		if (!this.#listeners.has(event)) {
+			this.#listeners.set(event, new Set());
+		}
+		this.#listeners.get(event).add(listener);
+		return () => this.off(event, listener);
+	}
+
+	off(event, listener) {
+		this.#listeners.get(event)?.delete(listener);
+	}
+
+	#emit(event, value) {
+		for (const listener of this.#listeners.get(event) ?? []) {
+			listener(value);
+		}
+	}
+
+	#watch(window) {
+		window.addEventListener("error", (e) => this.#emit("pageerror", e.error ?? new Error(e.message)));
+		window.addEventListener("unhandledrejection", (e) => this.#emit("pageerror", e.reason instanceof Error ? e.reason : new Error(String(e.reason))));
+	}
+
+	// For locators and expect
+
+	/** ms to pause after showing an action. */
+	delay() {
+		return typeof this.#delay === "function" ? this.#delay() : this.#delay;
+	}
+
+	/** ms between keys when filling: typing is visible when the page is slowed down. */
+	typingDelay() {
+		const delay = this.delay();
+		return delay ? Math.min(30, delay / 12) : 0;
+	}
+
+	/** Scrolls to the element, tells onAction, and pauses. */
+	async show({ element, kind, label = kind, locator, passed }) {
+		element.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+		await this.#onAction?.({ element, kind, label, locator: String(locator), passed });
+		const delay = this.delay();
+		if (delay) {
+			await sleep(delay, this.signal);
+		}
+	}
+
+	/** `fn` recreated in the app's window, or `fn` itself when that is blocked (CSP) or not needed. */
+	inFrame(fn) {
+		const window = this.window;
+		if (!window || window === globalThis) {
+			return fn;
+		}
+		if (!compiled.has(window)) {
+			compiled.set(window, new Map());
+		}
+		const cache = compiled.get(window);
+		const source = fn.toString();
+		if (!cache.has(source)) {
+			try {
+				cache.set(source, new window.Function(`return (${source})`)());
+			} catch {
+				cache.set(source, fn);
+			}
+		}
+		return cache.get(source);
+	}
+}
+
+function within(promise, timeout, signal, message) {
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(() => reject(new TimeoutError(message())), timeout);
+		const abort = () => reject(signal.reason);
+		signal?.addEventListener("abort", abort, { once: true });
+		promise.then(resolve, reject).finally(() => {
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", abort);
+		});
+	});
+}

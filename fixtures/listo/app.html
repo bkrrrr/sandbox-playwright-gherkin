@@ -1,0 +1,67 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{margin:0;font:15px/1.5 system-ui,-apple-system,sans-serif;background:#f6f7f5;color:#1d2420}
+.wrap{max-width:440px;margin:28px auto;padding:0 16px}
+.card{background:#fff;border:1px solid #dfe3df;border-radius:14px;padding:22px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+h1{font-size:22px;margin:0}.head{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px;margin-bottom:16px}
+.who{font-size:13px;color:#68736c}
+label.f{display:block;font-size:13px;font-weight:600;margin:12px 0 4px}
+input[type=text],input[type=password]{width:100%;box-sizing:border-box;font:inherit;padding:10px 11px;border:1px solid #c9cfca;border-radius:9px}
+button{font:inherit;padding:9px 15px;border-radius:9px;border:1px solid #1d6b48;background:#1d6b48;color:#fff;cursor:pointer}
+.ln{background:none;border:0;color:#1d6b48;padding:2px;font-size:13px;text-decoration:underline}
+form button{margin-top:16px;width:100%}
+[role=alert]{margin-top:12px;padding:9px 11px;border-radius:9px;background:#fdecea;color:#a3261a;font-size:14px}
+.hint{font-size:12px;color:#7a847e;margin:12px 0 0}
+.add{display:flex;gap:8px}.add input{flex:1}
+ul{list-style:none;padding:0;margin:14px 0 0}
+li{display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid #eef0ee}
+li label{flex:1;display:flex;gap:10px;align-items:center;cursor:pointer}
+li.done span{text-decoration:line-through;color:#98a19b}
+input[type=checkbox]{width:18px;height:18px;accent-color:#1d6b48}
+.x{background:none;border:0;color:#a0a8a3;font-size:18px;padding:0 6px}
+.empty{color:#8a938d;margin:18px 0 4px;text-align:center}
+footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-top:14px;font-size:13px;color:#59645d}
+nav{display:flex;gap:4px}.fl{background:none;color:#1d2420;border:1px solid transparent;padding:4px 9px;font-size:13px}
+.fl.on{border-color:#c9cfca}
+</style></head><body><div class="wrap" id="root"></div><script>
+const S = { user: null, todos: [], filter: 'All', error: '' }; let seq = 0;
+const root = document.getElementById('root');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function render() {
+  if (!S.user) {
+    root.innerHTML = `<div class="card"><div class="head"><h1>Sign in to Listo</h1></div><form id="login">
+      <label class="f" for="u">Username</label><input id="u" type="text" autocomplete="off">
+      <label class="f" for="p">Password</label><input id="p" type="password">
+      <div role="alert" ${S.error ? '' : 'hidden'}>${esc(S.error)}</div>
+      <button type="submit">Sign in</button></form><p class="hint">Demo password: secret</p></div>`;
+    root.querySelector('#login').onsubmit = e => {
+      e.preventDefault();
+      const u = root.querySelector('#u').value.trim(), p = root.querySelector('#p').value;
+      if (u && p === 'secret') { S.user = u; S.error = ''; } else S.error = 'Wrong username or password';
+      render();
+    };
+    return;
+  }
+  const shown = S.todos.filter(t => S.filter === 'All' || (S.filter === 'Completed') === t.done);
+  const left = S.todos.filter(t => !t.done).length;
+  root.innerHTML = `<div class="card"><div class="head"><h1>Todos</h1><span class="who">Signed in as ${esc(S.user)} · <button class="ln" id="out">Sign out</button></span></div>
+    <div class="add"><input id="new" type="text" placeholder="What needs to be done?" autocomplete="off"><button id="addb">Add</button></div>
+    ${shown.length ? `<ul>${shown.map(t => `<li data-id="${t.id}" class="${t.done ? 'done' : ''}"><label><input type="checkbox" ${t.done ? 'checked' : ''}><span>${esc(t.text)}</span></label><button class="x" aria-label="Delete">×</button></li>`).join('')}</ul>`
+      : `<p class="empty">${S.todos.length ? 'Nothing in this view.' : 'No todos yet.'}</p>`}
+    <footer><span data-testid="counter">${left} ${left === 1 ? 'item' : 'items'} left</span>
+    <nav>${['All', 'Active', 'Completed'].map(f => `<button class="fl ${S.filter === f ? 'on' : ''}" aria-pressed="${S.filter === f}">${f}</button>`).join('')}</nav>
+    ${S.todos.some(t => t.done) ? '<button class="ln" id="clear">Clear completed</button>' : ''}</footer></div>`;
+  const nw = root.querySelector('#new');
+  const add = () => { const v = nw.value.trim(); if (!v) return; S.todos.push({ id: ++seq, text: v, done: false }); render(); };
+  nw.onkeydown = e => { if (e.key === 'Enter') add(); };
+  root.querySelector('#addb').onclick = add;
+  root.querySelector('#out').onclick = () => { Object.assign(S, { user: null, todos: [], filter: 'All' }); render(); };
+  const clr = root.querySelector('#clear'); if (clr) clr.onclick = () => { S.todos = S.todos.filter(t => !t.done); render(); };
+  root.querySelectorAll('.fl').forEach(b => b.onclick = () => { S.filter = b.textContent; render(); });
+  root.querySelectorAll('li').forEach(li => {
+    const t = S.todos.find(x => x.id == li.dataset.id);
+    li.querySelector('input').onchange = e => { t.done = e.target.checked; render(); };
+    li.querySelector('.x').onclick = () => { S.todos = S.todos.filter(x => x !== t); render(); };
+  });
+}
+render();
+</script></body></html>
