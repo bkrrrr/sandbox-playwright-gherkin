@@ -33,6 +33,8 @@ export function createPage(options) {
 }
 
 const compiled = new WeakMap();
+/** The page that drives each frame: the newest one, as each scenario gets a new page on the same frame. */
+const owners = new WeakMap();
 
 export class Page {
 	#frame;
@@ -48,6 +50,9 @@ export class Page {
 	#onNavigate;
 	#listeners = new Map();
 	#root;
+	#initScripts = [];
+	#bindings = new Map();
+	#prepared = new WeakSet();
 
 	/** @param {PageOptions} options */
 	constructor({
@@ -69,9 +74,61 @@ export class Page {
 		this.signal = signal;
 		this.testIdAttribute = testIdAttribute;
 		this.#root = new Locator(this, "");
+		if (frame) {
+			owners.set(frame, this);
+			// every document the frame loads: a goto, a link or a reload in the app
+			frame.addEventListener("load", () => {
+				if (owners.get(frame) === this) this.#loaded();
+			});
+		}
 		if (frame?.contentWindow && frame.contentDocument?.readyState === "complete") {
 			this.#watch(frame.contentWindow);
 		}
+	}
+
+	/** A new document in the frame: errors watched, bindings and init scripts in place, "load". */
+	#loaded() {
+		const window = this.window;
+		// by document: a frame's window object stays the same across its navigations
+		if (!window || this.#prepared.has(this.document)) return;
+		this.#prepared.add(this.document);
+		this.#watch(window);
+		this.#install(window);
+		for (const [fn, arg] of this.#initScripts) {
+			try {
+				this.inFrame(fn)(arg);
+			} catch (error) {
+				this.#emit("pageerror", error);
+			}
+		}
+		this.#url = window.location.href;
+		this.#emit("load", this);
+	}
+
+	#install(window) {
+		for (const [name, callback] of this.#bindings) {
+			window[name] = (...args) => callback({ page: this, frame: this.#frame }, ...args);
+		}
+	}
+
+	/**
+	 * Runs `fn(arg)` in every document the frame loads from now on, like Playwright's. Here it runs
+	 * when the document has loaded, after the app's own scripts: there is no earlier moment from
+	 * outside the frame.
+	 */
+	async addInitScript(fn, arg) {
+		this.#initScripts.push([fn, arg]);
+	}
+
+	/** `window[name](...args)` in the app calls `callback({ page, frame }, ...args)`, in this and later documents. */
+	async exposeBinding(name, callback) {
+		this.#bindings.set(name, callback);
+		if (this.window) this.#install(this.window);
+	}
+
+	/** Like exposeBinding, without the source argument. */
+	async exposeFunction(name, callback) {
+		await this.exposeBinding(name, (_source, ...args) => callback(...args));
 	}
 
 	/** The app's document now; null when the frame is cross-origin. */
@@ -142,8 +199,11 @@ export class Page {
 			throw new Error("page.goto: this page drives a document, not a frame: createPage({ frame })");
 		}
 		const target = new URL(url, this.#baseURL ?? frame.ownerDocument.baseURI).href;
+		owners.set(frame, this);
 		if (this.#html == null && this.#ownDocument && this.#sameDocument(target)) {
 			this.window.location.href = target; // only the hash changes: no load event
+			this.#url = target;
+			this.#emit("load", this);
 		} else {
 			const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
 			if (this.#html != null) {
@@ -159,12 +219,11 @@ export class Page {
 			if (!this.document) {
 				throw new Error(`page.goto: cannot reach the document of "${target}". The app must have the same origin as this page.`);
 			}
-			this.#watch(this.window);
+			this.#loaded(); // done by the frame's load listener already, unless it fired first
 			this.#ownDocument = true;
+			this.#url = target;
 		}
-		this.#url = target;
 		this.#onNavigate?.(target);
-		this.#emit("load", this);
 		const pause = Math.min(this.delay(), 250);
 		if (pause) {
 			await sleep(pause, this.signal);
@@ -265,7 +324,8 @@ export class Page {
 	}
 
 	/**
-	 * "load" after each goto; "pageerror" with an Error for uncaught errors in the app.
+	 * "load" after each goto and each document the app loads itself; "pageerror" with an Error for
+	 * uncaught errors in the app.
 	 * @returns {() => void} removes the listener
 	 */
 	on(event, listener) {
