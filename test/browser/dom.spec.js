@@ -107,6 +107,24 @@ test.describe("driver", () => {
 		}, { html, body: body.toString(), options });
 	}
 
+	test("a new page's first goto loads the document; later hash changes stay in it", async ({ page }) => {
+		await page.goto("/modules.html");
+		const result = await page.evaluate(async () => {
+			const { createPage } = await import("sandbox-playwright-gherkin/dom");
+			const frame = document.body.appendChild(document.createElement("iframe"));
+			const first = createPage({ frame, timeout: 5000 });
+			await first.goto("/modules.html#one");
+			first.window.mark = "earlier scenario";
+			const second = createPage({ frame, timeout: 5000 }); // the next scenario's page
+			await second.goto("/modules.html#two");
+			const afterNewPage = second.window.mark ?? "reloaded";
+			second.window.mark = "same page";
+			await second.goto("/modules.html#three");
+			return { afterNewPage, afterHash: second.window.mark, hash: second.window.location.hash };
+		});
+		expect(result).toEqual({ afterNewPage: "reloaded", afterHash: "same page", hash: "#three" });
+	});
+
 	test("locators chain, filter and combine like Playwright's", async ({ page }) => {
 		const result = await withPage(page, `
 			<ul><li>Apple <button>Buy</button></li><li>Pear <button>Buy</button></li><li hidden>Plum <button>Buy</button></li></ul>

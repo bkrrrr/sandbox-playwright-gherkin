@@ -41,6 +41,8 @@ export class Page {
 	#baseURL;
 	#url = "about:blank";
 	#loads = 0;
+	/** This page has loaded the frame's document itself: until then, goto always loads (a new page in Playwright starts fresh). */
+	#ownDocument = false;
 	#delay;
 	#onAction;
 	#onNavigate;
@@ -128,19 +130,28 @@ export class Page {
 
 	// Navigation
 
-	/** Loads a URL (or the page's html) into the frame and waits for its load event. */
+	/**
+	 * Loads a URL (or the page's html) into the frame and waits for its load event. A page's first
+	 * goto always loads, as a new page does in Playwright: the frame may still show an earlier
+	 * scenario's app, and a hash change would only move within it. After that, a URL that differs
+	 * only in its hash navigates in place, as in a browser.
+	 */
 	async goto(url = "/", { timeout = this.timeout } = {}) {
 		const frame = this.#frame;
 		if (!frame) {
 			throw new Error("page.goto: this page drives a document, not a frame: createPage({ frame })");
 		}
 		const target = new URL(url, this.#baseURL ?? frame.ownerDocument.baseURI).href;
-		if (this.#html == null && this.#sameDocument(target)) {
+		if (this.#html == null && this.#ownDocument && this.#sameDocument(target)) {
 			this.window.location.href = target; // only the hash changes: no load event
 		} else {
 			const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
 			if (this.#html != null) {
 				frame.srcdoc = `${this.#html}\n<!-- load ${++this.#loads} -->`; // a changed srcdoc always reloads
+			} else if (this.#sameDocument(target)) {
+				// the frame shows this document already: a changed src would only move to the hash
+				this.window.location.href = target;
+				this.window.location.reload();
 			} else {
 				frame.src = target;
 			}
@@ -149,6 +160,7 @@ export class Page {
 				throw new Error(`page.goto: cannot reach the document of "${target}". The app must have the same origin as this page.`);
 			}
 			this.#watch(this.window);
+			this.#ownDocument = true;
 		}
 		this.#url = target;
 		this.#onNavigate?.(target);
