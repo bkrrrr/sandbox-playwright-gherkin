@@ -125,6 +125,30 @@ test.describe("driver", () => {
 		expect(result).toEqual({ afterNewPage: "reloaded", afterHash: "same page", hash: "#three" });
 	});
 
+	test("init scripts and bindings reach every document the frame loads, also the app's own navigations", async ({ page }) => {
+		await page.goto("/modules.html");
+		const result = await page.evaluate(async () => {
+			const { createPage } = await import("sandbox-playwright-gherkin/dom");
+			const frame = document.body.appendChild(document.createElement("iframe"));
+			const p = createPage({ frame, timeout: 5000 });
+			const calls = [];
+			const loads = [];
+			p.on("load", () => loads.push(p.url().split("/").pop()));
+			await p.exposeBinding("report", ({ page: source }, what) => calls.push([source === p, what]));
+			await p.addInitScript((tag) => window.report(`${tag} ${location.hash}`), "init");
+			await p.goto("/modules.html#one");
+			const navigated = new Promise((resolve) => p.on("load", resolve));
+			p.window.location.replace("/modules.html?again#two"); // the app navigates by itself
+			await navigated;
+			await p.evaluate(() => window.report("from the app"));
+			return { calls, loads };
+		});
+		expect(result).toEqual({
+			calls: [[true, "init #one"], [true, "init #two"], [true, "from the app"]],
+			loads: ["modules.html#one", "modules.html?again#two"]
+		});
+	});
+
 	test("locators chain, filter and combine like Playwright's", async ({ page }) => {
 		const result = await withPage(page, `
 			<ul><li>Apple <button>Buy</button></li><li>Pear <button>Buy</button></li><li hidden>Plum <button>Buy</button></li></ul>
