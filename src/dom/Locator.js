@@ -1,7 +1,7 @@
 // Playwright's Locator, over a document in this browser: lazy, chainable, strict, auto-waiting.
 // A locator is a Playwright selector string; ivya finds the elements each time it is used.
 
-import { fill, keySyntax, literal, user } from "./input.js";
+import { clickAt, fill, hitPoint, keySyntax, literal, user } from "./input.js";
 import {
 	describe, engine, getAriaChecked, getAriaDisabled, getByAltTextSelector, getByLabelSelector, getByPlaceholderSelector,
 	getByRoleSelector, getByTestIdSelector, getByTextSelector, getByTitleSelector, isElementVisible, preview, textValue
@@ -12,7 +12,12 @@ import { poll, throwIfAborted, TimeoutError } from "./wait.js";
 const CHECKS = {
 	visible: (el) => !isElementVisible(el) && "element is not visible",
 	enabled: (el) => getAriaDisabled(el) && "element is not enabled",
-	editable: (el) => (el.readOnly || (!el.matches("input, textarea, select") && !el.isContentEditable)) && "element is not editable"
+	editable: (el) => (el.readOnly || (!el.matches("input, textarea, select") && !el.isContentEditable)) && "element is not editable",
+	// as Playwright's: the mouse would land on the element, not on something over it (a placeholder, a dialog's veil)
+	receives: (el) => {
+		const { covered } = hitPoint(el);
+		return covered && `${preview(covered).split(" aka ")[0]} intercepts pointer events`;
+	}
 };
 
 export class Locator {
@@ -252,11 +257,11 @@ export class Locator {
 	// Acting: waits until the element is there, visible and enabled, then shows it to onAction
 
 	async click(options = {}) {
-		await this.#act("click", "click", ["visible", "enabled"], options, (el) => user(el).click(el));
+		await this.#act("click", "click", ["visible", "enabled", "receives"], options, (el) => clickAt(el));
 	}
 
 	async dblclick(options = {}) {
-		await this.#act("dblclick", "dblclick", ["visible", "enabled"], options, (el) => user(el).dblClick(el));
+		await this.#act("dblclick", "dblclick", ["visible", "enabled", "receives"], options, (el) => clickAt(el, { count: 2 }));
 	}
 
 	async hover(options = {}) {
