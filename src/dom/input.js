@@ -13,6 +13,40 @@ export function literal(text) {
 	return String(text).replace(/[{[]/g, (c) => c + c);
 }
 
+/**
+ * Where the mouse lands on `element`: its centre, scrolled into view, and what is on top there
+ * (through shadow roots). `covered` is that element when it is neither `element` nor inside it.
+ */
+export function hitPoint(element) {
+	element.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+	const r = element.getBoundingClientRect();
+	const coords = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+	let hit = element.ownerDocument.elementFromPoint(coords.clientX, coords.clientY);
+	while (hit?.shadowRoot) {
+		const inner = hit.shadowRoot.elementFromPoint(coords.clientX, coords.clientY);
+		if (!inner || inner === hit) break;
+		hit = inner;
+	}
+	let inside = false;
+	for (let node = hit; node; node = node.parentNode ?? node.host) {
+		if (node === element) {
+			inside = true;
+			break;
+		}
+	}
+	return { coords, target: inside ? hit : element, covered: hit && !inside ? hit : null };
+}
+
+/**
+ * A click as a browser makes it from the mouse: at the element's centre, on what is on top there
+ * (a cell's text in a table row), with coordinates. Apps read both: UI5 takes a row's press from
+ * the cell under the pointer. Actions check first that nothing covers the element (Locator).
+ */
+export async function clickAt(element, { count = 1, button = "MouseLeft" } = {}) {
+	const { coords, target } = hitPoint(element);
+	await user(element).pointer([{ target, coords }, { keys: `[${button}]`.repeat(count), target, coords }]);
+}
+
 const CONTROL_OR_META = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "") ? "Meta" : "Control";
 
 /**

@@ -141,12 +141,49 @@ test.describe("driver", () => {
 			p.window.location.replace("/modules.html?again#two"); // the app navigates by itself
 			await navigated;
 			await p.evaluate(() => window.report("from the app"));
-			return { calls, loads };
+			p.window.history.replaceState(null, "", "#written-by-the-app");
+			return { calls, loads, url: p.url().split("/").pop() };
 		});
 		expect(result).toEqual({
 			calls: [[true, "init #one"], [true, "init #two"], [true, "from the app"]],
-			loads: ["modules.html#one", "modules.html?again#two"]
+			loads: ["modules.html#one", "modules.html?again#two"],
+			url: "modules.html?again#written-by-the-app"
 		});
+	});
+
+	test("a click waits while something covers the element, and says what covers it", async ({ page }) => {
+		const result = await withPage(page, `
+			<button onclick="this.textContent = 'pressed'">Go</button>
+			<div id="veil" style="position:fixed;inset:0;background:#0003"></div>`, async (page) => {
+			const covered = await page.getByRole("button").click({ timeout: 300 }).then(() => "clicked", (e) => e.message);
+			setTimeout(() => page.document.getElementById("veil").remove(), 200);
+			await page.getByRole("button").click({ timeout: 2000 });
+			return { covered, after: await page.getByRole("button").textContent() };
+		});
+		expect(result.covered).toMatch(/<div id="veil".*intercepts pointer events/);
+		expect(result.after).toBe("pressed");
+	});
+
+	test("goBack and goForward move through the frame's history", async ({ page }) => {
+		await page.goto("/modules.html");
+		const result = await page.evaluate(async () => {
+			const { createPage } = await import("sandbox-playwright-gherkin/dom");
+			const frame = document.body.appendChild(document.createElement("iframe"));
+			const p = createPage({ frame, timeout: 2000 });
+			await p.goto("/modules.html#one");
+			// the app moves on, twice (a fresh frame's first move may replace its entry)
+			for (const hash of ["#two", "#three"]) {
+				p.window.location.hash = hash;
+				await new Promise((r) => setTimeout(r, 50));
+			}
+			await p.goBack();
+			const back = p.url().split("#")[1];
+			await p.goForward();
+			p.window.mark = "before";
+			await p.reload();
+			return [back, p.url().split("#")[1], p.window.mark ?? "reloaded"];
+		});
+		expect(result).toEqual(["two", "three", "reloaded"]);
 	});
 
 	test("locators chain, filter and combine like Playwright's", async ({ page }) => {

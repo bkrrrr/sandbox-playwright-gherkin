@@ -231,11 +231,68 @@ export class Page {
 		throwIfAborted(this.signal);
 	}
 
-	async reload(options) {
-		await this.goto(this.#url, options);
+	/**
+	 * The browser's back button, in the frame: waits for the hash, the history state or a new
+	 * document. Returns null when nothing changed within the timeout (no earlier entry), as
+	 * Playwright's does when there is nowhere to go. A frame shares the browser's history with its
+	 * page: going back further than the frame went would go back in the page around it.
+	 */
+	goBack(options) {
+		return this.#history(-1, "goBack", options);
 	}
 
+	goForward(options) {
+		return this.#history(1, "goForward", options);
+	}
+
+	async #history(delta, method, { timeout = this.timeout } = {}) {
+		const window = this.window;
+		if (!window || !this.#frame) {
+			throw new Error(`page.${method}: this page drives a document, not a frame`);
+		}
+		const frame = this.#frame;
+		let done;
+		const moved = new Promise((resolve) => {
+			done = resolve;
+			window.addEventListener("popstate", resolve, { once: true });
+			window.addEventListener("hashchange", resolve, { once: true });
+			frame.addEventListener("load", resolve, { once: true });
+		});
+		window.history.go(delta);
+		const changed = await Promise.race([moved.then(() => true), sleep(timeout, this.signal).then(() => false)]);
+		done();
+		if (!changed) return null;
+		await sleep(0, this.signal); // a new document: the frame's load listener has run
+		this.#onNavigate?.(this.url());
+		return null;
+	}
+
+	/** Loads the document again, as Playwright's: also when only a #hash would differ. */
+	async reload({ timeout = this.timeout } = {}) {
+		const frame = this.#frame;
+		if (!frame || !this.window || this.#html != null) {
+			await this.goto(this.#url, { timeout });
+			return;
+		}
+		const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+		this.window.location.reload();
+		await within(loaded, timeout, this.signal, () => `page.reload: Timeout ${timeout}ms exceeded.`);
+		this.#loaded();
+		this.#onNavigate?.(this.url());
+	}
+
+	/**
+	 * The address now, as Playwright's: the app's own changes (a #hash it writes) included. A new
+	 * page is at about:blank until its first goto, though the frame may still show an earlier one.
+	 */
 	url() {
+		if (!this.#ownDocument) return this.#url;
+		try {
+			const live = this.#frame ? this.window?.location.href : null;
+			if (live && live !== "about:blank") return live;
+		} catch {
+			// another origin: what goto loaded
+		}
 		return this.#url;
 	}
 
