@@ -1,6 +1,6 @@
 {
   "name": "sandbox-playwright-gherkin",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Run Cucumber/Gherkin scenarios in any JavaScript environment, and drive a page in the browser with a Playwright-style API",
   "homepage": "https://github.com/bkrrrr/sandbox-playwright-gherkin#readme",
   "repository": {
