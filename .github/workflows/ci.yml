@@ -36,26 +36,23 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Check for a package version bump
+      - name: Check whether package version is already published
         id: version
-        env:
-          BEFORE: ${{ github.event.before }}
         run: |
-          previous_version="$(git show "$BEFORE:package.json" | node -e 'let data = ""; process.stdin.on("data", chunk => data += chunk).on("end", () => console.log(JSON.parse(data).version));')"
+          package_name="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).name")"
           current_version="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).version")"
-          if [ "$previous_version" = "$current_version" ]; then
+          already_published="$(npm view "$package_name" versions --json | CURRENT_VERSION="$current_version" node -e 'let data = ""; process.stdin.on("data", chunk => data += chunk).on("end", () => { const versions = JSON.parse(data); console.log((Array.isArray(versions) ? versions : [versions]).includes(process.env.CURRENT_VERSION)); });')"
+          if [ "$already_published" = "true" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "Package version unchanged ($current_version); skipping publish."
+            echo "$package_name@$current_version is already published; skipping publish."
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "Package version changed: $previous_version -> $current_version"
+            echo "$package_name@$current_version is not published; publishing."
           fi
       - run: npm install --global npm@11.20.0
         if: steps.version.outputs.changed == 'true'
