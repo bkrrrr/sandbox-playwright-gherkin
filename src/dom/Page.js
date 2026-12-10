@@ -32,6 +32,11 @@ export function createPage(options) {
 	return new Page(options);
 }
 
+/**
+ * Functions recreated in a frame, per document: a frame's window object stays the same across its
+ * navigations, but a function made in an earlier document belongs to that document. It sees its old DOM,
+ * and an async one never completes once that document is gone.
+ */
 const compiled = new WeakMap();
 /** The page that drives each frame: the newest one, as each scenario gets a new page on the same frame. */
 const owners = new WeakMap();
@@ -431,16 +436,17 @@ export class Page {
 		}
 	}
 
-	/** `fn` recreated in the app's window, or `fn` itself when that is blocked (CSP) or not needed. */
+	/** `fn` recreated in the app's window (its current document), or `fn` itself when that is blocked (CSP) or not needed. */
 	inFrame(fn) {
 		const window = this.window;
 		if (!window || window === globalThis) {
 			return fn;
 		}
-		if (!compiled.has(window)) {
-			compiled.set(window, new Map());
+		const document = window.document;
+		if (!compiled.has(document)) {
+			compiled.set(document, new Map());
 		}
-		const cache = compiled.get(window);
+		const cache = compiled.get(document);
 		const source = fn.toString();
 		if (!cache.has(source)) {
 			try {

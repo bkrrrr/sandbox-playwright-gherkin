@@ -151,6 +151,25 @@ test.describe("driver", () => {
 		});
 	});
 
+	test("evaluate runs in the document the frame shows now, also an async function after a reload", async ({ page }) => {
+		await page.goto("/modules.html");
+		const result = await page.evaluate(async () => {
+			const { createPage } = await import("sandbox-playwright-gherkin/dom");
+			const frame = document.body.appendChild(document.createElement("iframe"));
+			const p = createPage({ frame, timeout: 5000 });
+			const look = async () => {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				return location.search;
+			};
+			await p.goto("/modules.html?first");
+			const first = await p.evaluate(look);
+			await p.goto("/modules.html?second");
+			const second = await Promise.race([p.evaluate(look), new Promise((resolve) => setTimeout(() => resolve("never"), 2000))]);
+			return { first, second };
+		});
+		expect(result).toEqual({ first: "?first", second: "?second" });
+	});
+
 	test("a click waits while something covers the element, and says what covers it", async ({ page }) => {
 		const result = await withPage(page, `
 			<button onclick="this.textContent = 'pressed'">Go</button>
