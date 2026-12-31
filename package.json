@@ -19,10 +19,9 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "test": "npm run test:core && npm run test:browser",
+    "test": "ui5-playwright-gherkin coverage sh -c \"npm run test:core && npm run test:browser\"",
     "test:core": "node --test \"test/core/*.test.js\"",
     "test:browser": "npm run build && playwright test",
-    "coverage": "ui5-playwright-gherkin coverage npm test",
     "build": "node scripts/build.js",
     "prepublishOnly": "npm test"
   },

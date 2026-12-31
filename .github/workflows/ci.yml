@@ -25,7 +25,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       # all tests, and fails when they run less than 98 % of the lines of src/
-      - run: npm run coverage
+      - run: npm test
 
   publish:
     needs: test
