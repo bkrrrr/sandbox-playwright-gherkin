@@ -1,6 +1,6 @@
 // The driver in a real browser: Listo in an iframe, driven by the runner and the Listo steps.
 
-import { expect, test } from "@playwright/test";
+import { expect, test, withPage } from "./test.js";
 
 /** Runs feature files from fixtures/ against Listo inside the browser; returns the summary. */
 async function run(page, uris, { timeout = 1000 } = {}) {
@@ -94,19 +94,6 @@ test("a parse error comes back with line and column", async ({ page }) => {
 });
 
 test.describe("driver", () => {
-	/** Runs `body(page, expect)` with a page over a fresh iframe holding `html`. */
-	async function withPage(page, html, body, options = {}) {
-		await page.goto("/modules.html");
-		return page.evaluate(async ({ html, body, options }) => {
-			const { createPage, expect } = await import("sandbox-playwright-gherkin/dom");
-			const frame = document.body.appendChild(document.createElement("iframe"));
-			const p = createPage({ frame, html, timeout: 500, ...options });
-			await p.goto("/");
-			// eslint-disable-next-line no-new-func
-			return new Function("page", "expect", `return (${body})(page, expect)`)(p, expect);
-		}, { html, body: body.toString(), options });
-	}
-
 	test("a new page's first goto loads the document; later hash changes stay in it", async ({ page }) => {
 		await page.goto("/modules.html");
 		const result = await page.evaluate(async () => {

@@ -1,6 +1,6 @@
 {
   "name": "sandbox-playwright-gherkin",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Run Cucumber/Gherkin scenarios in any JavaScript environment, and drive a page in the browser with a Playwright-style API",
   "homepage": "https://github.com/bkrrrr/sandbox-playwright-gherkin#readme",
   "repository": {
@@ -22,8 +22,17 @@
     "test": "npm run test:core && npm run test:browser",
     "test:core": "node --test \"test/core/*.test.js\"",
     "test:browser": "npm run build && playwright test",
+    "coverage": "ui5-playwright-gherkin coverage npm test",
     "build": "node scripts/build.js",
     "prepublishOnly": "npm test"
+  },
+  "coverage": {
+    "code": [
+      "src"
+    ],
+    "served": {
+      "/src/": "src"
+    }
   },
   "keywords": [
     "cucumber",
@@ -35,17 +44,21 @@
   ],
   "license": "PolyForm-Noncommercial-1.0.0",
   "dependencies": {
-    "@cucumber/cucumber-expressions": "20.2.0",
-    "@cucumber/gherkin": "43.0.0",
+    "@cucumber/cucumber-expressions": "20.3.0",
+    "@cucumber/gherkin": "43.1.2",
     "@cucumber/messages": "35.0.0",
     "@cucumber/tag-expressions": "11.2.0",
     "@testing-library/dom": "10.4.2",
-    "@testing-library/user-event": "14.6.13",
+    "@testing-library/user-event": "14.6.15",
     "ivya": "1.8.2"
   },
   "devDependencies": {
-    "@playwright/test": "1.64.1",
-    "rolldown": "1.3.2"
+    "@playwright/test": "1.66.1",
+    "magic-string": "^1.5.4",
+    "monocart-coverage-reports": "3.3.3",
+    "playwright-bdd": "10.0.0",
+    "rolldown": "1.6.0",
+    "ui5-playwright-gherkin": "^0.3.17"
   },
   "engines": {
     "node": ">=26"

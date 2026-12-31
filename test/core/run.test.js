@@ -289,6 +289,51 @@ describe("runFeatures", () => {
 	});
 });
 
+describe("messages", () => {
+	it("say hooks, regular expressions, parse errors and what failed", async () => {
+		const registry = createRegistry();
+		registry.Before({ name: "seed", tags: "@db" }, () => {});
+		registry.Before("@db", () => {});
+		registry.After(() => {});
+		registry.Given(/^a (\d+)$/, () => { throw "just text"; }); // eslint-disable-line no-throw-literal
+		const run = runFeatures([
+			{ uri: "a.feature", source: "Feature: F\n  @db\n  Scenario: S\n    Given a 1\n" },
+			{ uri: "bad.feature", source: await fixture("failures/parse-error.feature") }
+		], { registry, messages: true });
+		const sent = [];
+		for await (const event of run) if (event.type === "message") sent.push(event.envelope);
+		const all = (kind) => sent.filter((envelope) => envelope[kind]).map((envelope) => envelope[kind]);
+		assert.deepEqual(all("hook").map((hook) => [hook.name, hook.tagExpression]), [["seed", "@db"], [undefined, "@db"], [undefined, undefined]]);
+		assert.deepEqual(all("stepDefinition")[0].pattern, { source: "^a (\\d+)$", type: "REGULAR_EXPRESSION" });
+		assert.equal(all("parseError")[0].source.location.line, 6);
+		assert.equal(all("testCase")[0].testSteps.length, 4);
+		assert.deepEqual(all("testStepFinished").map((step) => step.testStepResult.status), ["PASSED", "PASSED", "FAILED", "PASSED"]);
+		assert.equal(all("testStepFinished")[2].testStepResult.message, "just text");
+	});
+});
+
+describe("registry", () => {
+	it("refuses a step without a function, and lets a listener go", async () => {
+		assert.throws(() => createRegistry().defineStep("x"), /defineStep\('x'\) needs a function/);
+		const heard = [], run = runFeatures([{ uri: "t.feature", source: todo }], { registry: fakeListo(), createWorld: world });
+		run.on("*", (event) => heard.push(event))();
+		await run.result;
+		assert.deepEqual(heard, []);
+	});
+});
+
+describe("DataTable", () => {
+	const table = new DataTable([["a", "1"], ["b", "2"]]);
+	it("reads a table by rows, by its first column, turned around and as JSON", () => {
+		assert.deepEqual(table.rows(), [["b", "2"]]);
+		assert.deepEqual(table.rowsHash(), { a: "1", b: "2" });
+		assert.deepEqual(table.transpose().raw(), [["a", "b"], ["1", "2"]]);
+		assert.deepEqual(new DataTable([]).transpose().raw(), []);
+		assert.equal(JSON.stringify(table), '[["a","1"],["b","2"]]');
+		assert.throws(() => new DataTable([["a"]]).rowsHash(), /needs 2 columns, this row has 1/);
+	});
+});
+
 describe("no DOM", () => {
 	it("core has no document, window or HTMLElement", async () => {
 		assert.equal(typeof globalThis.document, "undefined");

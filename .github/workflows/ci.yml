@@ -17,15 +17,15 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
       - run: npm ci
-      - run: npm run test:core
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:browser
+      # all tests, and fails when they run less than 98 % of the lines of src/
+      - run: npm run coverage
 
   publish:
     needs: test

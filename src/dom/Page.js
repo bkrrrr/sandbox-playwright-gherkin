@@ -219,6 +219,7 @@ export class Page {
 				this.window.location.reload();
 			} else {
 				frame.src = target;
+				frame.removeAttribute("srcdoc"); // an earlier page's html would win over the address
 			}
 			await within(loaded, timeout, this.signal, () => `page.goto: Timeout ${timeout}ms exceeded.\nCall log:\n  - navigating to "${target}", waiting until "load"`);
 			if (!this.document) {
@@ -410,7 +411,9 @@ export class Page {
 
 	#watch(window) {
 		window.addEventListener("error", (e) => this.#emit("pageerror", e.error ?? new Error(e.message)));
-		window.addEventListener("unhandledrejection", (e) => this.#emit("pageerror", e.reason instanceof Error ? e.reason : new Error(String(e.reason))));
+		// by its message: the frame has an Error class of its own
+		window.addEventListener("unhandledrejection", ({ reason }) =>
+			this.#emit("pageerror", typeof reason?.message === "string" ? reason : new Error(String(reason))));
 	}
 
 	// For locators and expect
